@@ -21,8 +21,7 @@ sin Spring), sus casos de uso, sus puertos y su infraestructura.
 |---|---|
 | `catalog` | profesionales, categorías, horarios, búsqueda y sincronización |
 | `catedra` | cliente HTTP de la catedra, integración técnica y contratos |
-| `user` | registro, login y cuenta del usuario final |
-| `shared` | seguridad (JWT), errores, configuración y salud |
+| `shared` | introspección de tokens delegada a Turnos, errores, configuración y salud |
 
 Stack: Java 21, Spring Boot 3.5, PostgreSQL (el esquema lo posee **Flyway**, `ddl-auto: validate`),
 Redis y Kafka de la catedra como fuentes externas. Nunca H2/SQLite. La API es stateless y
@@ -82,9 +81,6 @@ sigue sirviendo la versión `appliedVersion`.
 | Método | Ruta | Acceso | Respuesta |
 |---|---|---|---|
 | GET | `/api/internal/health` | público | sonda de vida |
-| POST | `/api/register` | público | `201` sin cuerpo |
-| POST | `/api/authenticate` | público | `200` con `{id_token, token_type, expires_in}` |
-| GET | `/api/account` | token | perfil del usuario autenticado, sin password |
 | GET | `/api/sync/status` | token | versión local, ventana (`current`/`oldest`), último resultado y último error |
 | POST | `/api/internal/sync/run` | token | aplica ahora las versiones pendientes |
 | POST | `/api/internal/sync/force` | token | fuerza un snapshot completo |
@@ -96,39 +92,33 @@ sigue sirviendo la versión `appliedVersion`.
 | GET | `/api/internal/integration-status` | token | estado de la integración con la catedra |
 
 Todo lo no listado como público queda protegido (**denegar por defecto**) y exige un token
-válido con la autoridad `ROLE_USER`: un token sin ese rol responde `403 FORBIDDEN`, y uno sin
-token, con firma rota o con otro issuer responde `401 UNAUTHORIZED`.
+válido con la autoridad `ROLE_USER`. Para cada petición, Catálogo envía el token a
+`backend-turnos` para introspección; si Turnos no está disponible, la petición se rechaza.
 
-### Autenticación de usuario final
+### Autenticación delegada
 
-- `POST /api/register`: body `{login, password, firstName, lastName, email, imageUrl?, langKey}`.
-  Validaciones de dominio y de Jakarta (login 3–50 con patrón JHipster, password 4–100,
-  nombres hasta 50, email válido y único, langKey 2–10, imageUrl opcional ≤254). El usuario
-  nace activo (`activated=true`), con `authorities: [ROLE_USER]`, sin verificación por correo.
-  Errores: `VALIDATION_ERROR`, `USERNAME_ALREADY_EXISTS`, `EMAIL_ALREADY_EXISTS`.
-- `POST /api/authenticate`: body `{username, password, rememberMe}` → `200` con
-  `{id_token, token_type, expires_in}`. JWT **HS256** firmado con `APP_JWT_SECRET`, issuer
-  `backend-catalogo` y claims `sub` (login), `publicId` (UUID estable), `authorities`,
-  `firstName` y `lastName`. Los nombres se usan para confirmar inicialmente una reserva en
-  `backend-turnos`; no se incluyen email ni credenciales.
-  `rememberMe` solo alarga la vida del token (`APP_JWT_REMEMBER_ME_EXPIRY_SECONDS`).
-  Credenciales inválidas → `401 UNAUTHORIZED` con el mismo detalle para un login inexistente
-  y para una contraseña errónea (sin enumerar usuarios).
-- `GET /api/account`: perfil del usuario autenticado; la identidad sale del `sub` del token
-  ya verificado, nunca de un valor enviado por el cliente, y la respuesta no contiene
-  password ni hash.
+- Registro, login y perfil pertenecen a `backend-turnos`: `POST /api/register`,
+  `POST /api/authenticate` y `GET /api/account` deben llamarse en el puerto de Turnos.
+- Para autorizar una ruta protegida, Catálogo llama a `POST /api/internal/auth/introspect` de
+  Turnos con el bearer token y credenciales Basic de servicio. Turnos verifica firma HS256,
+  emisor `backend-turnos`, vencimiento, claims de usuario y roles. Catálogo no tiene la clave de
+  firma ni mantiene una copia local de la cuenta.
+- `APP_AUTH_INTROSPECTION_CLIENT_ID` y `APP_AUTH_INTROSPECTION_CLIENT_SECRET` deben coincidir
+  entre ambos servicios y circular solo por la red privada.
 
-La contraseña se guarda **nunca en texto plano**: hash BCrypt en `jhi_user.password_hash`
-(tablas `jhi_user`, `jhi_authority`, `jhi_user_authority`, migración Flyway `V3`). Ni
-contraseñas ni tokens se escriben en los logs.
+Las tablas `jhi_user` que creó la migración histórica `V3` en Catálogo quedan sin uso para no
+eliminar datos implícitamente. Las cuentas nuevas se guardan en Turnos (`V5`) con hash BCrypt.
+Ver la guía de migración de cuentas en `backend-turnos/docs/MIGRATE_USERS.md` antes de activar
+el nuevo flujo en una instalación que ya tenga usuarios.
 
 ## Configuración
 
 Todo valor sale del entorno: `.env.example` documenta cada variable (`cp .env.example .env`).
 Las de esta iteración:
 
-- `APP_JWT_SECRET` (≥ 32 caracteres), `APP_JWT_EXPIRY_SECONDS`,
-  `APP_JWT_REMEMBER_ME_EXPIRY_SECONDS`;
+- `TURNOS_AUTH_INTROSPECTION_URI`, `APP_AUTH_INTROSPECTION_CLIENT_ID` y
+  `APP_AUTH_INTROSPECTION_CLIENT_SECRET` (credenciales Basic compartidas con Turnos), más
+  `TURNOS_AUTH_CONNECT_TIMEOUT_MS` y `TURNOS_AUTH_READ_TIMEOUT_MS` para limitar la espera;
 - `CATEDRA_REDIS_HOST/PORT/USERNAME/PASSWORD`, `CATEDRA_REDIS_READ_NAMESPACE`,
   `CATEDRA_REDIS_WRITE_NAMESPACE` (namespace privado `alumnos:{groupId}:*`);
 - `CATEDRA_KAFKA_BOOTSTRAP_SERVERS`, `CATEDRA_KAFKA_CONSUMER_GROUP_ID`,
@@ -165,5 +155,5 @@ DNS `backend-catalogo`; los puertos publicados al host quedan limitados a loopba
   cuerpo que entregaría el broker.
 - Cobertura de la iteración: aplicación de 2 versiones en orden, idempotencia de una versión
   repetida, discontinuidad (`local=3`, `current=7`, `oldest=4`) → snapshot sin leer
-  `changes:4`, evento Kafka duplicado procesado una sola vez, registro/login/JWT (claims,
-  401, duplicados) y autorización 401/403.
+  `changes:4`, evento Kafka duplicado procesado una sola vez, introspección remota del JWT y
+  autorización 401/403.

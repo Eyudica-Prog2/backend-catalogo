@@ -16,6 +16,7 @@ flowchart LR
     Client -->|JWT de usuario| Cat
     Client -->|JWT de usuario| Turn
     Turn -->|REST + JWT de usuario propagado| Cat
+    Cat -->|introspección del token en cada petición protegida| Turn
     Cat --> CatDB
     Turn --> TurnDB
     Cat -->|snapshot + JWT técnico| Central
@@ -44,15 +45,12 @@ Este servicio es propietario de:
 | `weekly_schedule` | Reglas semanales y estado habilitado. |
 | `catalog_sync_state` | Versiones intentada/aplicada y último resultado/error. La versión aplicada identifica exactamente las colecciones persistidas. |
 | `processed_event` | Deduplicación durable de `CatalogUpdated` por `eventId`. |
-| `jhi_user`, `jhi_authority`, `jhi_user_authority` | Usuarios finales, hash BCrypt y autoridad. |
 | `catedra_integration` | Configuración de cuenta técnica; secretos persistidos se cifran. |
 
 ```mermaid
 erDiagram
     PROFESSIONAL_CATEGORY ||--o{ PROFESSIONAL : categoriza
     PROFESSIONAL ||--o{ WEEKLY_SCHEDULE : agenda
-    JHI_USER ||--o{ JHI_USER_AUTHORITY : posee
-    JHI_AUTHORITY ||--o{ JHI_USER_AUTHORITY : asigna
     PROFESSIONAL_CATEGORY {
         bigint id PK
         string name
@@ -85,21 +83,6 @@ erDiagram
         string event_type
         timestamptz processed_at
     }
-    JHI_USER {
-        bigint id PK
-        uuid public_id UK
-        string login UK
-        string password_hash
-        string email UK
-        boolean activated
-    }
-    JHI_AUTHORITY {
-        string name PK
-    }
-    JHI_USER_AUTHORITY {
-        bigint user_id FK
-        string authority_name FK
-    }
     CATEDRA_INTEGRATION {
         bigint id PK
         string group_id UK
@@ -108,8 +91,10 @@ erDiagram
 ```
 
 Las tablas y restricciones concretas son administradas por `src/main/resources/db/migration`.
-El catálogo vigente no se copia a la base de turnos; los nombres guardados en una reserva son
-datos descriptivos históricos, no fuente para nuevas consultas.
+La migración histórica `V3` creó tablas de usuarios, pero su propiedad pasó a `backend-turnos`;
+se conservan allí sin uso para no borrar cuentas de instalaciones anteriores. El catálogo vigente
+no se copia a la base de turnos; los nombres guardados en una reserva son datos descriptivos
+históricos, no fuente para nuevas consultas.
 
 ## Sincronización e idempotencia
 
@@ -143,12 +128,18 @@ indisponibilidad/red/`5xx` a `503 CATALOG_UNAVAILABLE`, respuestas malformadas a
 Si catálogo no está disponible, turnos no puede iniciar operaciones que requieren agenda
 vigente.
 
-## Usuarios, seguridad y transporte
+## Seguridad y transporte
 
-- `POST /api/register` crea usuarios finales activos; `POST /api/authenticate` emite JWT HS256
-  del issuer `backend-catalogo`. La contraseña se guarda con BCrypt y nunca se devuelve.
+- Registro, login y perfil (`POST /api/register`, `POST /api/authenticate`, `GET /api/account`)
+  pertenecen a `backend-turnos`, dueño de las cuentas y hashes BCrypt.
+- En cada petición protegida, Catálogo delega la autenticación a
+  `POST /api/internal/auth/introspect` de Turnos, mediante Basic interno y enviando el bearer
+  presentado por el cliente. Turnos verifica firma, issuer `backend-turnos`, vigencia y claims;
+  Catálogo no guarda la clave JWT ni valida firmas localmente. Si Turnos no responde, el acceso
+  se rechaza (fail closed).
 - `publicId` es el identificador estable compartido con turnos como `externalPatientId`.
-  Autoridades y datos de identidad se obtienen del JWT validado, no de campos de la petición.
+  Autoridades y datos de identidad se obtienen del token aceptado por Turnos, no de campos de la
+  petición.
 - El JWT técnico de cátedra es una identidad diferente y no se entrega a clientes finales.
   Secretos y configuración se inyectan desde variables de entorno; `.env` está ignorado y los
   valores en `.env.example` son ficticios.
