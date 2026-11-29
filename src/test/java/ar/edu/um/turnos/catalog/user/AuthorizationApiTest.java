@@ -88,21 +88,19 @@ class AuthorizationApiTest extends CatalogApiIntegrationTest {
     }
 
     @Test
-    void registrationAndAuthenticationAreReachableWithoutAToken() throws Exception {
+    void registrationAndAuthenticationHaveMovedToBackendTurnos() throws Exception {
         mockMvc.perform(post("/api/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"login\":\"anonimo.registro\",\"password\":\"segura-1234\","
                                 + "\"firstName\":\"Anonimo\",\"lastName\":\"Registro\","
                                 + "\"email\":\"anonimo.registro@example.com\",\"langKey\":\"es\"}"))
-                .andExpect(status().isCreated());
+                .andExpect(status().isUnauthorized());
 
         mockMvc.perform(post("/api/authenticate")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"anonimo.registro\",\"password\":\"segura-1234\","
                                 + "\"rememberMe\":false}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.token_type").value("Bearer"))
-                .andExpect(jsonPath("$.id_token").isNotEmpty());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

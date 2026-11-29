@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -14,6 +15,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -24,6 +26,8 @@ import ar.edu.um.turnos.catalog.support.CatalogFixtures;
 import ar.edu.um.turnos.catalog.support.PreloadedCatalogSnapshotConfiguration;
 import ar.edu.um.turnos.catalog.support.TestEnvironment;
 import ar.edu.um.turnos.catalog.support.TestTokens;
+import ar.edu.um.turnos.catalog.shared.security.TurnosOpaqueTokenIntrospector;
+import ar.edu.um.turnos.catalog.support.AuthIntrospectionFixture;
 
 /**
  * Evidence of the initialization from a snapshot (section 4.1 of the statement): a service
@@ -55,6 +59,15 @@ class CatalogStartupSyncTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @MockitoBean
+    private TurnosOpaqueTokenIntrospector introspector;
+
+    @BeforeEach
+    void configureIntrospectionStub() {
+        org.mockito.Mockito.when(introspector.introspect(org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(invocation -> AuthIntrospectionFixture.authenticate(invocation.getArgument(0)));
+    }
 
     @Test
     void bootsWithAnEmptyDatabaseAndAppliesThePublishedSnapshot() throws Exception {

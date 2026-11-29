@@ -14,7 +14,7 @@ import java.util.UUID;
 /**
  * Mints end user JWTs for tests, signed with the same HS256 secret used by the service.
  *
- * <p>The claims are the ones the service itself issues (issuer {@code backend-catalogo},
+ * <p>The claims are the ones the authentication authority issues (issuer {@code backend-turnos},
  * {@code sub}, {@code publicId} and {@code authorities}), because the decoder validates the
  * issuer as well as the signature: a token without it is not a token of this service.</p>
  */
@@ -43,7 +43,7 @@ public final class TestTokens {
         try {
             JWTClaimsSet claims = new JWTClaimsSet.Builder()
                     .subject(login)
-                    .issuer("backend-catalogo")
+                    .issuer("backend-turnos")
                     .claim("publicId", UUID.randomUUID().toString())
                     .claim("authorities", authorities)
                     .issueTime(new Date())

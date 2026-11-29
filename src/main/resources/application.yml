@@ -61,12 +61,13 @@ server:
       charset: UTF-8
 
 app:
-  jwt:
-    # HS256 secret shared with backend-turnos. Minimum 32 characters (256 bits).
-    secret: ${APP_JWT_SECRET}
-    expiry-seconds: ${APP_JWT_EXPIRY_SECONDS}
-    # Lifetime used when the client asks to be remembered at POST /api/authenticate.
-    remember-me-expiry-seconds: ${APP_JWT_REMEMBER_ME_EXPIRY_SECONDS:604800}
+  auth:
+    introspection:
+      uri: ${TURNOS_AUTH_INTROSPECTION_URI}
+      client-id: ${APP_AUTH_INTROSPECTION_CLIENT_ID}
+      client-secret: ${APP_AUTH_INTROSPECTION_CLIENT_SECRET}
+      connect-timeout-ms: ${TURNOS_AUTH_CONNECT_TIMEOUT_MS:1000}
+      read-timeout-ms: ${TURNOS_AUTH_READ_TIMEOUT_MS:1500}
   secrets:
     # Source for the derived AES-256-GCM key used to encrypt persisted secrets.
     key: ${APP_SECRETS_KEY}

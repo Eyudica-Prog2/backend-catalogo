@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -15,6 +16,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -24,11 +26,13 @@ import org.testcontainers.utility.DockerImageName;
 import ar.edu.um.turnos.catalog.catedra.domain.model.CatedraIntegration;
 import ar.edu.um.turnos.catalog.catedra.domain.model.ProvisioningStatus;
 import ar.edu.um.turnos.catalog.catedra.domain.ports.out.IntegrationRepository;
-import ar.edu.um.turnos.catalog.shared.config.AppJwtProperties;
+import ar.edu.um.turnos.catalog.shared.config.AuthIntrospectionProperties;
 import ar.edu.um.turnos.catalog.shared.config.CatedraProperties;
 import ar.edu.um.turnos.catalog.shared.config.SecretsProperties;
 import ar.edu.um.turnos.catalog.shared.error.ErrorCodes;
 import ar.edu.um.turnos.catalog.support.TestTokens;
+import ar.edu.um.turnos.catalog.shared.security.TurnosOpaqueTokenIntrospector;
+import ar.edu.um.turnos.catalog.support.AuthIntrospectionFixture;
 
 /**
  * Smoke test of the running application: one single {@code @SpringBootTest} for the whole
@@ -55,9 +59,11 @@ class CatalogApplicationTests {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
-        registry.add("app.jwt.secret", () -> TEST_JWT_SECRET);
-        registry.add("app.jwt.expiry-seconds", () -> "3600");
-        registry.add("app.jwt.remember-me-expiry-seconds", () -> "86400");
+        registry.add("app.auth.introspection.uri", () -> "http://127.0.0.1:1/api/internal/auth/introspect");
+        registry.add("app.auth.introspection.client-id", () -> "catalogo-test");
+        registry.add("app.auth.introspection.client-secret", () -> "test-only-introspection-client-secret");
+        registry.add("app.auth.introspection.connect-timeout-ms", () -> "1000");
+        registry.add("app.auth.introspection.read-timeout-ms", () -> "1500");
         registry.add("app.secrets.key", () -> TEST_SECRETS_KEY);
         registry.add("catedra.api.base-url", () -> "http://127.0.0.1:1");
         registry.add("catedra.api.login", () -> "technical-login");
@@ -85,14 +91,23 @@ class CatalogApplicationTests {
     @Autowired
     private MockMvc mockMvc;
 
+    @MockitoBean
+    private TurnosOpaqueTokenIntrospector introspector;
+
     @Autowired
     private IntegrationRepository integrationRepository;
 
     @Autowired
     private CatedraProperties catedraProperties;
 
+    @BeforeEach
+    void configureIntrospectionStub() {
+        org.mockito.Mockito.when(introspector.introspect(org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(invocation -> AuthIntrospectionFixture.authenticate(invocation.getArgument(0)));
+    }
+
     @Autowired
-    private AppJwtProperties appJwtProperties;
+    private AuthIntrospectionProperties authIntrospectionProperties;
 
     @Autowired
     private SecretsProperties secretsProperties;
@@ -171,8 +186,8 @@ class CatalogApplicationTests {
 
     @Test
     void requiredConfigurationIsReadFromTheEnvironment() {
-        assertThat(appJwtProperties.secret()).isEqualTo(TEST_JWT_SECRET);
-        assertThat(appJwtProperties.expirySeconds()).isEqualTo(3600L);
+        assertThat(authIntrospectionProperties.uri()).isEqualTo("http://127.0.0.1:1/api/internal/auth/introspect");
+        assertThat(authIntrospectionProperties.clientId()).isEqualTo("catalogo-test");
         assertThat(secretsProperties.key()).isEqualTo(TEST_SECRETS_KEY);
         assertThat(catedraProperties.api().baseUrl()).isEqualTo("http://127.0.0.1:1");
         assertThat(catedraProperties.api().hasCredentials()).isTrue();

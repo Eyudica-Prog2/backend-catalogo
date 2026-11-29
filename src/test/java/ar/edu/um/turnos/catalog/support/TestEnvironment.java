@@ -62,9 +62,11 @@ public final class TestEnvironment {
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("app.jwt.secret", () -> TEST_JWT_SECRET);
-        registry.add("app.jwt.expiry-seconds", () -> "3600");
-        registry.add("app.jwt.remember-me-expiry-seconds", () -> "86400");
+        registry.add("app.auth.introspection.uri", () -> "http://127.0.0.1:1/api/internal/auth/introspect");
+        registry.add("app.auth.introspection.client-id", () -> "catalogo-test");
+        registry.add("app.auth.introspection.client-secret", () -> "test-only-introspection-client-secret");
+        registry.add("app.auth.introspection.connect-timeout-ms", () -> "1000");
+        registry.add("app.auth.introspection.read-timeout-ms", () -> "1500");
         registry.add("app.secrets.key", () -> TEST_SECRETS_KEY);
         registry.add("catedra.api.base-url", () -> "http://127.0.0.1:1");
         registry.add("catedra.api.login", () -> "technical-login");
