@@ -61,13 +61,9 @@ server:
       charset: UTF-8
 
 app:
-  auth:
-    introspection:
-      uri: ${TURNOS_AUTH_INTROSPECTION_URI}
-      client-id: ${APP_AUTH_INTROSPECTION_CLIENT_ID}
-      client-secret: ${APP_AUTH_INTROSPECTION_CLIENT_SECRET}
-      connect-timeout-ms: ${TURNOS_AUTH_CONNECT_TIMEOUT_MS:1000}
-      read-timeout-ms: ${TURNOS_AUTH_READ_TIMEOUT_MS:1500}
+  jwt:
+    # Verification key must be identical to backend-turnos; only Turnos issues tokens.
+    secret: ${APP_JWT_SECRET}
   secrets:
     # Source for the derived AES-256-GCM key used to encrypt persisted secrets.
     key: ${APP_SECRETS_KEY}

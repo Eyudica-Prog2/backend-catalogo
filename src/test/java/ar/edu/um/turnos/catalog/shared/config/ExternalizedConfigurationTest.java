@@ -37,11 +37,7 @@ class ExternalizedConfigurationTest {
                 "spring.datasource.url",
                 "spring.datasource.username",
                 "spring.datasource.password",
-                "app.auth.introspection.uri",
-                "app.auth.introspection.client-id",
-                "app.auth.introspection.client-secret",
-                "app.auth.introspection.connect-timeout-ms",
-                "app.auth.introspection.read-timeout-ms",
+                "app.jwt.secret",
                 "app.secrets.key",
                 "catedra.api.base-url",
                 "catedra.http.connect-timeout-ms",
@@ -96,7 +92,7 @@ class ExternalizedConfigurationTest {
     void noSecretValueIsWrittenInPlainTextInTheConfiguration() throws IOException {
         Map<String, Object> yaml = loadYaml();
 
-        assertThat((String) navigate(yaml, "app.auth.introspection.client-secret")).doesNotContain("=");
+        assertThat((String) navigate(yaml, "app.jwt.secret")).doesNotContain("=");
         assertThat((String) navigate(yaml, "app.secrets.key")).doesNotContain("=");
         assertThat(yaml.toString()).doesNotContain("BEGIN RSA");
         assertThat(readApplicationYamlText()).doesNotContain("eyJhbGciOi"); // no embedded JWT

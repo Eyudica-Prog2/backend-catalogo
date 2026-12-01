@@ -12,7 +12,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -25,8 +24,6 @@ import ar.edu.um.turnos.catalog.support.StubCatalogSnapshotConfiguration;
 import ar.edu.um.turnos.catalog.support.StubCatalogSnapshotGateway;
 import ar.edu.um.turnos.catalog.support.TestEnvironment;
 import ar.edu.um.turnos.catalog.support.TestTokens;
-import ar.edu.um.turnos.catalog.shared.security.TurnosOpaqueTokenIntrospector;
-import ar.edu.um.turnos.catalog.support.AuthIntrospectionFixture;
 
 /**
  * Base class of the integration tests of the catalog API: real Spring context, MockMvc and a
@@ -73,25 +70,20 @@ public abstract class CatalogApiIntegrationTest {
     @Autowired
     protected RecordingCatalogIncrementalGateway incrementalGateway;
 
-    @MockitoBean
-    protected TurnosOpaqueTokenIntrospector introspector;
-
     @BeforeEach
     void resetTestInfrastructure() {
         snapshotGateway.reset();
         incrementalGateway.reset();
-        org.mockito.Mockito.when(introspector.introspect(org.mockito.ArgumentMatchers.anyString()))
-                .thenAnswer(invocation -> AuthIntrospectionFixture.authenticate(invocation.getArgument(0)));
         // Redis has no transaction to roll back: the feed is emptied before each test so the
         // window and the diagnostic of one test can never decide the outcome of the next.
         CatedraRedisFixture.clear();
     }
 
     /**
-     * @return the {@code Authorization} header of a valid end user
+     * @return the {@code Authorization} header of a test developer who also has the end-user role
      */
     protected String bearer() {
-        return "Bearer " + TestTokens.hs256(TestEnvironment.TEST_JWT_SECRET, "test.user");
+        return "Bearer " + TestTokens.developer(TestEnvironment.TEST_JWT_SECRET, "test.dev");
     }
 
     /**

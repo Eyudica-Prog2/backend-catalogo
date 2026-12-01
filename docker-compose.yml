@@ -55,7 +55,6 @@ services:
       DB_URL: jdbc:postgresql://catalogo-db:5432/${DB_NAME:-catalogo}
       DB_USER: ${DB_USER:?DB_USER is required, copy .env.example to .env}
       DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required, copy .env.example to .env}
-      TURNOS_AUTH_INTROSPECTION_URI: http://backend-turnos:8082/api/internal/auth/introspect
     ports:
       # Local development only. Production ingress should be attached to a private network,
       # terminate TLS, and must not expose this HTTP port directly.

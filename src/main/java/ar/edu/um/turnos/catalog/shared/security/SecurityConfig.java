@@ -1,5 +1,9 @@
 package ar.edu.um.turnos.catalog.shared.security;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Collection;
+import java.util.UUID;
+import javax.crypto.spec.SecretKeySpec;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -9,38 +13,49 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.oauth2.server.resource.introspection.OpaqueTokenIntrospector;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtValidators;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfigurationSource;
 
-import ar.edu.um.turnos.catalog.shared.config.AuthIntrospectionProperties;
+import ar.edu.um.turnos.catalog.shared.config.JwtProperties;
 
 /**
  * Security rules of backend-catalogo.
  *
  * <p>Decisions:</p>
  * <ul>
- *   <li>stateless resource server: user tokens are introspected by {@code backend-turnos}
- *       on every protected request; Catalogo does not possess the signing key;</li>
- *   <li>deny by default: only the health probe and servlet error dispatch are public.
- *       Registration and sign-in belong to {@code backend-turnos}.
- *       Everything else, including the public search and the internal contract consumed by
- *       {@code backend-turnos}, requires a valid token;</li>
- *   <li>authorization goes one step beyond authentication: every protected endpoint requires
- *       the authority {@code ROLE_USER}, so a token that authenticates a user without that
- *       role is answered {@code 403 FORBIDDEN} instead of being silently accepted;</li>
+ *   <li>stateless resource server: user JWTs are validated locally with the HS256 key shared
+ *       with {@code backend-turnos}; Turnos is the only issuer;</li>
+ *   <li>deny by default: only the health probe is public. Registration and sign-in belong to
+ *       {@code backend-turnos}. Synchronization operations require {@code ROLE_DEV}; the other
+ *       protected endpoints, including the internal contract consumed by {@code backend-turnos},
+ *       require {@code ROLE_USER};</li>
+ *   <li>authorization goes one step beyond authentication: the required authority is checked
+ *       after the token has been validated, and missing authority returns {@code 403 FORBIDDEN};</li>
  *   <li>the technical JWT of the catedra is never accepted here, never stored and never
  *       exposed to KMP;</li>
- *   <li>the signature, lifetime, issuer and user claims are validated by the authentication
- *       authority before this service accepts the request;</li>
+ *   <li>signature, lifetime, issuer and user claims are validated locally before authorization;</li>
  *   <li>401/403 are rendered as {@code application/problem+json} with a stable code.</li>
  * </ul>
  */
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
-@EnableConfigurationProperties(AuthIntrospectionProperties.class)
+@EnableConfigurationProperties(JwtProperties.class)
 public class SecurityConfig {
+
+    private static final String TURNOS_ISSUER = "backend-turnos";
+    private static final String AUTHORITIES_CLAIM = "authorities";
 
     /**
      * Public endpoints. Everything else requires a valid end user token with
@@ -56,7 +71,7 @@ public class SecurityConfig {
                                                    CorsConfigurationSource corsConfigurationSource,
                                                    RestAuthenticationEntryPoint authenticationEntryPoint,
                                                    RestAccessDeniedHandler accessDeniedHandler,
-                                                   OpaqueTokenIntrospector introspector)
+                                                   JwtAuthenticationConverter jwtAuthenticationConverter)
             throws Exception {
         http
                 .csrf(AbstractHttpConfigurer::disable)
@@ -64,14 +79,68 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.GET, PUBLIC_GET_ENDPOINTS).permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/sync/status").hasAuthority("ROLE_DEV")
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/internal/sync/force", "/api/internal/sync/run")
+                                .hasAuthority("ROLE_DEV")
                         .anyRequest().hasAuthority("ROLE_USER"))
                 .oauth2ResourceServer(oauth2 -> oauth2
-                        .opaqueToken(token -> token.introspector(introspector))
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter))
                         .authenticationEntryPoint(authenticationEntryPoint))
                 .exceptionHandling(handling -> handling
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler));
         return http.build();
+    }
+
+    @Bean
+    JwtDecoder jwtDecoder(JwtProperties properties) {
+        SecretKeySpec key = new SecretKeySpec(
+                properties.secret().getBytes(StandardCharsets.UTF_8), "HmacSHA256");
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>( JwtValidators.createDefaultWithIssuer(TURNOS_ISSUER), userClaimsValidator()));
+        return decoder;
+    }
+
+    @Bean
+    JwtAuthenticationConverter jwtAuthenticationConverter() {
+        JwtGrantedAuthoritiesConverter authoritiesConverter = new JwtGrantedAuthoritiesConverter();
+        authoritiesConverter.setAuthoritiesClaimName(AUTHORITIES_CLAIM);
+        authoritiesConverter.setAuthorityPrefix("");
+
+        JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
+        converter.setJwtGrantedAuthoritiesConverter(authoritiesConverter);
+        return converter;
+    }
+
+    private static OAuth2TokenValidator<Jwt> userClaimsValidator() {
+        return jwt -> {
+            if (jwt.getSubject() == null || jwt.getSubject().isBlank()) {
+                return invalidToken("JWT subject is missing.");
+            }
+
+            Object publicId = jwt.getClaim("publicId");
+            try {
+                if (!(publicId instanceof String publicIdValue)) {
+                    return invalidToken("JWT publicId claim is missing or invalid.");
+                }
+                UUID.fromString(publicIdValue);
+            } catch (IllegalArgumentException invalidPublicId) {
+                return invalidToken("JWT publicId claim is missing or invalid.");
+            }
+
+            Object authorities = jwt.getClaim(AUTHORITIES_CLAIM);
+            if (!(authorities instanceof Collection<?> values)
+                    || values.stream().anyMatch(value -> !(value instanceof String name) || name.isBlank())) {
+                return invalidToken("JWT authorities claim is missing or invalid.");
+            }
+
+            return OAuth2TokenValidatorResult.success();
+        };
+    }
+
+    private static OAuth2TokenValidatorResult invalidToken(String description) {
+        return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", description, null));
     }
 
 }

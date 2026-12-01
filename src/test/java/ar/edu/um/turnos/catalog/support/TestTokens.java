@@ -33,6 +33,15 @@ public final class TestTokens {
     }
 
     /**
+     * @param secret HS256 secret, at least 32 characters
+     * @param login  value of the {@code sub} claim
+     * @return a signed token valid for one hour, holding the user and developer roles
+     */
+    public static String developer(String secret, String login) {
+        return hs256(secret, login, List.of("ROLE_USER", "ROLE_DEV"));
+    }
+
+    /**
      * @param secret      HS256 secret, at least 32 characters
      * @param login       value of the {@code sub} claim
      * @param authorities value of the {@code authorities} claim, may be empty to build a
