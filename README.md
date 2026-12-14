@@ -21,7 +21,7 @@ sin Spring), sus casos de uso, sus puertos y su infraestructura.
 |---|---|
 | `catalog` | profesionales, categorías, horarios, búsqueda y sincronización |
 | `catedra` | cliente HTTP de la catedra, integración técnica y contratos |
-| `shared` | introspección de tokens delegada a Turnos, errores, configuración y salud |
+| `shared` | validación local de JWT, errores, configuración y salud |
 
 Stack: Java 21, Spring Boot 3.5, PostgreSQL (el esquema lo posee **Flyway**, `ddl-auto: validate`),
 Redis y Kafka de la catedra como fuentes externas. Nunca H2/SQLite. La API es stateless y
@@ -81,9 +81,9 @@ sigue sirviendo la versión `appliedVersion`.
 | Método | Ruta | Acceso | Respuesta |
 |---|---|---|---|
 | GET | `/api/internal/health` | público | sonda de vida |
-| GET | `/api/sync/status` | token | versión local, ventana (`current`/`oldest`), último resultado y último error |
-| POST | `/api/internal/sync/run` | token | aplica ahora las versiones pendientes |
-| POST | `/api/internal/sync/force` | token | fuerza un snapshot completo |
+| GET | `/api/sync/status` | `ROLE_DEV` | versión local, ventana (`current`/`oldest`), último resultado y último error |
+| POST | `/api/internal/sync/run` | `ROLE_DEV` | aplica ahora las versiones pendientes |
+| POST | `/api/internal/sync/force` | `ROLE_DEV` | fuerza un snapshot completo |
 | GET | `/api/professionals` | token | búsqueda con filtros (categoría, nombre, estado, disponibilidad) |
 | GET | `/api/professionals/{id}` | token | detalle con horarios |
 | GET | `/api/professional-categories` | token | categorías vigentes |
@@ -91,34 +91,35 @@ sigue sirviendo la versión `appliedVersion`.
 | GET | `/api/internal/professionals/{id}/weekly-schedules` | token | contrato interno consumido por `backend-turnos` |
 | GET | `/api/internal/integration-status` | token | estado de la integración con la catedra |
 
-Todo lo no listado como público queda protegido (**denegar por defecto**) y exige un token
-válido con la autoridad `ROLE_USER`. Para cada petición, Catálogo envía el token a
-`backend-turnos` para introspección; si Turnos no está disponible, la petición se rechaza.
+Todo lo no listado como público queda protegido (**denegar por defecto**). Las rutas de
+sincronización requieren `ROLE_DEV`; las demás rutas protegidas requieren `ROLE_USER`. Catálogo
+valida localmente la firma HS256, el issuer `backend-turnos`, vencimiento y claims usando el secreto
+compartido; no hace una llamada de red a Turnos para cada petición.
 
-### Autenticación delegada
+### Emisión y validación de JWT
 
 - Registro, login y perfil pertenecen a `backend-turnos`: `POST /api/register`,
   `POST /api/authenticate` y `GET /api/account` deben llamarse en el puerto de Turnos.
-- Para autorizar una ruta protegida, Catálogo llama a `POST /api/internal/auth/introspect` de
-  Turnos con el bearer token y credenciales Basic de servicio. Turnos verifica firma HS256,
-  emisor `backend-turnos`, vencimiento, claims de usuario y roles. Catálogo no tiene la clave de
-  firma ni mantiene una copia local de la cuenta.
-- `APP_AUTH_INTROSPECTION_CLIENT_ID` y `APP_AUTH_INTROSPECTION_CLIENT_SECRET` deben coincidir
-  entre ambos servicios y circular solo por la red privada.
+- Turnos firma los tokens HS256 con issuer `backend-turnos`; Catálogo valida el JWT localmente en
+  el filtro de seguridad usando `APP_JWT_SECRET`, que debe coincidir exactamente en ambos `.env`.
+- Catálogo no mantiene las cuentas ni passwords; recibe la identidad y `ROLE_USER` de los claims
+  ya verificados. No hay endpoint interno de introspección ni credenciales Basic para este flujo.
+- El registro público solo asigna `ROLE_USER`. `ROLE_DEV` se provisiona manualmente para cuentas
+  autorizadas; el flujo para hacerlo está documentado en `backend-turnos/docs/JWT_GUIDE.md`.
 
 Las tablas `jhi_user` que creó la migración histórica `V3` en Catálogo quedan sin uso para no
 eliminar datos implícitamente. Las cuentas nuevas se guardan en Turnos (`V5`) con hash BCrypt.
-Ver la guía de migración de cuentas en `backend-turnos/docs/MIGRATE_USERS.md` antes de activar
-el nuevo flujo en una instalación que ya tenga usuarios.
+Las instalaciones con cuentas anteriores deben migrar `jhi_user` y `jhi_user_authority` a Turnos
+antes de cambiar los clientes; no se copian automáticamente ni se deben borrar del backup.
+El flujo de firma y validación local está explicado en
+[`backend-turnos/docs/JWT_GUIDE.md`](../backend-turnos/docs/JWT_GUIDE.md).
 
 ## Configuración
 
 Todo valor sale del entorno: `.env.example` documenta cada variable (`cp .env.example .env`).
 Las de esta iteración:
 
-- `TURNOS_AUTH_INTROSPECTION_URI`, `APP_AUTH_INTROSPECTION_CLIENT_ID` y
-  `APP_AUTH_INTROSPECTION_CLIENT_SECRET` (credenciales Basic compartidas con Turnos), más
-  `TURNOS_AUTH_CONNECT_TIMEOUT_MS` y `TURNOS_AUTH_READ_TIMEOUT_MS` para limitar la espera;
+- `APP_JWT_SECRET` (mínimo 32 caracteres, debe coincidir con el valor de Turnos);
 - `CATEDRA_REDIS_HOST/PORT/USERNAME/PASSWORD`, `CATEDRA_REDIS_READ_NAMESPACE`,
   `CATEDRA_REDIS_WRITE_NAMESPACE` (namespace privado `alumnos:{groupId}:*`);
 - `CATEDRA_KAFKA_BOOTSTRAP_SERVERS`, `CATEDRA_KAFKA_CONSUMER_GROUP_ID`,
@@ -155,5 +156,5 @@ DNS `backend-catalogo`; los puertos publicados al host quedan limitados a loopba
   cuerpo que entregaría el broker.
 - Cobertura de la iteración: aplicación de 2 versiones en orden, idempotencia de una versión
   repetida, discontinuidad (`local=3`, `current=7`, `oldest=4`) → snapshot sin leer
-  `changes:4`, evento Kafka duplicado procesado una sola vez, introspección remota del JWT y
+  `changes:4`, evento Kafka duplicado procesado una sola vez, validación local de JWT y
   autorización 401/403.

@@ -16,7 +16,6 @@ flowchart LR
     Client -->|JWT de usuario| Cat
     Client -->|JWT de usuario| Turn
     Turn -->|REST + JWT de usuario propagado| Cat
-    Cat -->|introspección del token en cada petición protegida| Turn
     Cat --> CatDB
     Turn --> TurnDB
     Cat -->|snapshot + JWT técnico| Central
@@ -132,11 +131,14 @@ vigente.
 
 - Registro, login y perfil (`POST /api/register`, `POST /api/authenticate`, `GET /api/account`)
   pertenecen a `backend-turnos`, dueño de las cuentas y hashes BCrypt.
-- En cada petición protegida, Catálogo delega la autenticación a
-  `POST /api/internal/auth/introspect` de Turnos, mediante Basic interno y enviando el bearer
-  presentado por el cliente. Turnos verifica firma, issuer `backend-turnos`, vigencia y claims;
-  Catálogo no guarda la clave JWT ni valida firmas localmente. Si Turnos no responde, el acceso
-  se rechaza (fail closed).
+- Turnos emite JWT HS256 con issuer `backend-turnos`. Catálogo valida localmente firma, vigencia,
+  issuer, `publicId` y `authorities` en cada petición protegida, usando el mismo
+  `APP_JWT_SECRET`. No hay una llamada HTTP de introspección entre ambos servicios.
+- Las rutas de estado y ejecución manual de sincronización en Catálogo (`GET /api/sync/status`,
+  `POST /api/internal/sync/force` y `POST /api/internal/sync/run`) requieren `ROLE_DEV`. El resto
+  de las rutas protegidas requiere `ROLE_USER`; el registro público no permite asignar roles.
+- Al compartir una clave HMAC, ambos servicios podrían técnicamente firmar tokens; por convención
+  solo Turnos tiene el emisor y el único issuer aceptado por Catálogo es `backend-turnos`.
 - `publicId` es el identificador estable compartido con turnos como `externalPatientId`.
   Autoridades y datos de identidad se obtienen del token aceptado por Turnos, no de campos de la
   petición.
