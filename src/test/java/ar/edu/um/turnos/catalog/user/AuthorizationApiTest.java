@@ -29,7 +29,7 @@ import ar.edu.um.turnos.catalog.support.TestTokens;
  *
  * <p>The service is a stateless resource server: {@code 401} means "no usable identity"
  * (anonymous, broken signature, expired token or a token that is not ours) and
- * {@code 403 FORBIDDEN} means "a valid identity that does not hold {@code ROLE_USER}". Both
+ * {@code 403 FORBIDDEN} means "a valid identity without the authority required by the route". Both
  * carry {@code application/problem+json} and a stable {@code code}, so a client never has to
  * parse the text.</p>
  */
@@ -73,7 +73,7 @@ class AuthorizationApiTest extends CatalogApiIntegrationTest {
     }
 
     @Test
-    void aTokenWithoutTheUserRoleIsAuthenticatedButForbidden() throws Exception {
+    void aTokenWithoutTheRequiredAuthorityIsAuthenticatedButForbidden() throws Exception {
         String token = TestTokens.hs256(TestEnvironment.TEST_JWT_SECRET, "test.user", List.of());
 
         mockMvc.perform(get("/api/sync/status").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
@@ -83,6 +83,37 @@ class AuthorizationApiTest extends CatalogApiIntegrationTest {
                 .andExpect(jsonPath("$.code").value(ErrorCodes.FORBIDDEN));
 
         mockMvc.perform(get("/api/account").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(ErrorCodes.FORBIDDEN));
+    }
+
+    @Test
+    void developerRoleAloneDoesNotGrantOrdinaryUserAccess() throws Exception {
+        String developerOnlyToken = TestTokens.hs256(
+                TestEnvironment.TEST_JWT_SECRET, "test.dev", List.of("ROLE_DEV"));
+
+        mockMvc.perform(get("/api/account")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + developerOnlyToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(ErrorCodes.FORBIDDEN));
+    }
+
+    @Test
+    void anOrdinaryUserCannotReadOrTriggerDeveloperSynchronizationOperations() throws Exception {
+        String userToken = TestTokens.hs256(TestEnvironment.TEST_JWT_SECRET, "test.user");
+
+        mockMvc.perform(get("/api/sync/status")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(ErrorCodes.FORBIDDEN));
+
+        mockMvc.perform(post("/api/internal/sync/force")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(ErrorCodes.FORBIDDEN));
+
+        mockMvc.perform(post("/api/internal/sync/run")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(ErrorCodes.FORBIDDEN));
     }
