@@ -8,9 +8,9 @@ import ar.edu.um.turnos.catalog.shared.util.Strings;
 /**
  * Criteria of {@code GET /api/professionals}.
  *
- * <p>All the mandatory filters of the statement are represented here and are resolved over
- * the local copy of the catalog: category, name (partial match on first and last name),
- * enabled state and availability.</p>
+ * <p>Optional filters are resolved over the local copy of the catalog: category, name (partial
+ * match on first and last name), enabled state and availability. When {@code categoryId} is
+ * absent, professionals from every category are considered.</p>
  *
  * <p>The canonical constructor validates and normalizes the values, so the rule lives in the
  * domain: the HTTP layer only translates the failure into {@code 400 VALIDATION_ERROR}.</p>

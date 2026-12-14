@@ -60,12 +60,12 @@ public class ProfessionalSearchController {
     }
 
     /**
-     * Searches professionals over the local copy with the four mandatory filters.
+     * Searches professionals over the local copy with optional category, name, state and availability filters.
      *
-     * @param categoryId mandatory filter: category of the professional
-     * @param name       mandatory filter: partial match on first and last name
-     * @param enabled    mandatory filter: enabled state of the professional
-     * @param available  mandatory filter: professional with at least one enabled schedule
+     * @param categoryId optional category filter; omitting it searches all categories
+     * @param name       optional partial match on first and last name
+     * @param enabled    optional enabled state filter
+     * @param available  optional filter for professionals with at least one enabled schedule
      * @param page       zero based page index
      * @param size       page size, default 20, maximum 100
      * @param sort       {@code property} or {@code property,asc|desc}
